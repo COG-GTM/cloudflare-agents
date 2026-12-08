@@ -704,7 +704,7 @@ export const createLegacySseHandler = (
       const messageBody = await request.json();
 
       // Build MessageExtraInfo with filtered headers
-      const headers = Object.fromEntries(request.headers.entries());
+      const headers = getForwardableHeaders(request);
 
       const extraInfo: MessageExtraInfo = {
         requestInfo: { headers }

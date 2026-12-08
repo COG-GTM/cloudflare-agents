@@ -140,7 +140,9 @@ describe("SSE Transport", () => {
           "Content-Type": "application/json",
           "x-user-id": "test-user-123",
           "x-request-id": "req-456",
-          "x-custom-header": "custom-value"
+          "x-custom-header": "custom-value",
+          "cf-mcp-spoofed": "client-value",
+          "x-partykit-props": JSON.stringify({ testValue: "forged" })
         }
       });
 
@@ -179,6 +181,8 @@ describe("SSE Transport", () => {
       expect(echoedData.headers["cf-mcp-method"]).toBeUndefined();
       expect(echoedData.headers["cf-mcp-message"]).toBeUndefined();
       expect(echoedData.headers.upgrade).toBeUndefined();
+      expect(echoedData.headers["cf-mcp-spoofed"]).toBeUndefined();
+      expect(echoedData.headers["x-partykit-props"]).toBeUndefined();
 
       // Verify standard headers are also present
       expect(echoedData.headers["content-type"]).toBe("application/json");
