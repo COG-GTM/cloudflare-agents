@@ -21,10 +21,13 @@ import {
   handleCORS,
   isDurableObjectNamespace,
   MCP_HTTP_METHOD_HEADER,
-  MCP_MESSAGE_HEADER
+  MCP_MESSAGE_HEADER,
+  MCP_TRANSPORT_TOKEN_HEADER
 } from "./utils";
 import { McpSSETransport, StreamableHTTPServerTransport } from "./transport";
 import { RPCServerTransport, type RPCServerTransportOptions } from "./rpc";
+
+const TRANSPORT_TOKEN_TTL_MS = 30_000;
 
 export abstract class McpAgent<
   Env extends Cloudflare.Env = Cloudflare.Env,
@@ -36,6 +39,7 @@ export abstract class McpAgent<
     string,
     { resolve: (result: ElicitResult) => void; reject: (err: Error) => void }
   >();
+  private _transportTokens = new Map<string, number>();
   props?: Props;
 
   // MCP WebSocket connections are transport bridges — they use their own
@@ -158,9 +162,51 @@ export abstract class McpAgent<
     }
   }
 
+  /**
+   * @internal Issues a single-use token that the McpAgent.serve() handlers
+   * attach to the requests they forward to this Durable Object. Only
+   * reachable over Durable Object RPC, never from a client connection.
+   */
+  async _issueTransportToken(): Promise<string> {
+    const now = Date.now();
+    for (const [token, expiresAt] of this._transportTokens) {
+      if (expiresAt <= now) this._transportTokens.delete(token);
+    }
+    const token = crypto.randomUUID();
+    this._transportTokens.set(token, now + TRANSPORT_TOKEN_TTL_MS);
+    return token;
+  }
+
+  private _consumeTransportToken(token: string | null): boolean {
+    if (!token) return false;
+    const expiresAt = this._transportTokens.get(token);
+    if (expiresAt === undefined) return false;
+    this._transportTokens.delete(token);
+    return expiresAt > Date.now();
+  }
+
   /*
    * Base Agent / Partykit Server overrides
    */
+
+  /**
+   * Rejects requests that did not come through McpAgent.serve() (e.g. a
+   * WebSocket routed by routeAgentRequest), so the MCP session, its props
+   * and its state can't be reached without the serve() handler's auth.
+   */
+  override async fetch(request: Request): Promise<Response> {
+    if (
+      !this._consumeTransportToken(
+        request.headers.get(MCP_TRANSPORT_TOKEN_HEADER)
+      )
+    ) {
+      return new Response(
+        "Forbidden: McpAgent must be accessed through McpAgent.serve()",
+        { status: 403 }
+      );
+    }
+    return super.fetch(request);
+  }
 
   /** Sets up the MCP transport and server every time the Agent is started.*/
   async onStart(props?: Props) {
