@@ -158,4 +158,48 @@ describe("McpAgent direct access", () => {
     );
     expect(res2.status).toBe(200);
   });
+
+  it("strips client-supplied cf-mcp-* and x-partykit-* headers before forwarding", async () => {
+    const ctx = createExecutionContext();
+    const sessionId = await initializeStreamableHTTPServer(ctx);
+
+    const res = await worker.fetch(
+      new Request("http://example.com/mcp", {
+        body: JSON.stringify({
+          id: "echo-spoofed-headers",
+          jsonrpc: "2.0",
+          method: "tools/call",
+          params: { name: "echoRequestInfo", arguments: {} }
+        }),
+        headers: {
+          Accept: "application/json, text/event-stream",
+          "Content-Type": "application/json",
+          "mcp-session-id": sessionId,
+          "cf-mcp-spoofed": "client-value",
+          "x-partykit-props": JSON.stringify({ testValue: "forged" }),
+          "x-partykit-room": "forged-room",
+          "x-custom-header": "kept"
+        },
+        method: "POST"
+      }),
+      env,
+      ctx
+    );
+    expect(res.status).toBe(200);
+
+    const parsed = parseSSEData(await readSSEEvent(res)) as {
+      result: { content: { type: string; text: string }[] };
+    };
+    const echoed = JSON.parse(parsed.result.content[0].text) as {
+      headers: Record<string, string>;
+    };
+    expect(echoed.headers["x-custom-header"]).toBe("kept");
+    const forwardedKeys = Object.keys(echoed.headers).map((k) =>
+      k.toLowerCase()
+    );
+    expect(forwardedKeys.filter((k) => k.startsWith("cf-mcp-"))).toEqual([]);
+    expect(forwardedKeys.filter((k) => k.startsWith("x-partykit-"))).toEqual(
+      []
+    );
+  });
 });
