@@ -26,6 +26,30 @@ export const MCP_HTTP_METHOD_HEADER = "cf-mcp-method";
  */
 export const MCP_MESSAGE_HEADER = "cf-mcp-message";
 
+/**
+ * Single-use token that McpAgent.serve() handlers obtain from the
+ * Durable Object over RPC and attach to the requests they forward to it.
+ * McpAgent rejects any request that does not carry a valid token, so the
+ * Durable Object can't be reached directly (e.g. via routeAgentRequest).
+ */
+export const MCP_TRANSPORT_TOKEN_HEADER = "cf-mcp-transport-token";
+
+/**
+ * Copies client request headers for forwarding to the McpAgent, dropping
+ * internal `cf-mcp-*` and `x-partykit-*` headers so clients can't forge them.
+ */
+function getForwardableHeaders(request: Request): Record<string, string> {
+  const headers: Record<string, string> = {};
+  request.headers.forEach((value, key) => {
+    const lowerKey = key.toLowerCase();
+    if (lowerKey.startsWith("cf-mcp-") || lowerKey.startsWith("x-partykit-")) {
+      return;
+    }
+    headers[key] = value;
+  });
+  return headers;
+}
+
 const MAXIMUM_MESSAGE_SIZE_BYTES = 4 * 1024 * 1024; // 4MB
 
 export const createStreamingHttpHandler = (
@@ -227,14 +251,13 @@ export const createStreamingHttpHandler = (
         const encoder = new TextEncoder();
 
         // Connect to the Durable Object via WebSocket
-        const existingHeaders: Record<string, string> = {};
-        request.headers.forEach((value, key) => {
-          existingHeaders[key] = value;
-        });
+        const existingHeaders = getForwardableHeaders(request);
+        const transportToken = await agent._issueTransportToken();
 
         const req = new Request(request.url, {
           headers: {
             ...existingHeaders,
+            [MCP_TRANSPORT_TOKEN_HEADER]: transportToken,
             [MCP_HTTP_METHOD_HEADER]: "POST",
             [MCP_MESSAGE_HEADER]: Buffer.from(
               JSON.stringify(messages)
@@ -393,15 +416,14 @@ export const createStreamingHttpHandler = (
           );
         }
 
-        const existingHeaders: Record<string, string> = {};
-        request.headers.forEach((v, k) => {
-          existingHeaders[k] = v;
-        });
+        const existingHeaders = getForwardableHeaders(request);
+        const transportToken = await agent._issueTransportToken();
 
         const response = await agent.fetch(
           new Request(request.url, {
             headers: {
               ...existingHeaders,
+              [MCP_TRANSPORT_TOKEN_HEADER]: transportToken,
               [MCP_HTTP_METHOD_HEADER]: "GET",
               Upgrade: "websocket"
             }
@@ -557,14 +579,13 @@ export const createLegacySseHandler = (
       });
 
       // Connect to the Durable Object via WebSocket
-      const existingHeaders: Record<string, string> = {};
-      request.headers.forEach((value, key) => {
-        existingHeaders[key] = value;
-      });
+      const existingHeaders = getForwardableHeaders(request);
+      const transportToken = await agent._issueTransportToken();
       const response = await agent.fetch(
         new Request(request.url, {
           headers: {
             ...existingHeaders,
+            [MCP_TRANSPORT_TOKEN_HEADER]: transportToken,
             [MCP_HTTP_METHOD_HEADER]: "SSE",
             Upgrade: "websocket"
           }
